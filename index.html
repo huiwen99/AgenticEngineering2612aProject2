@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0b5fff">
+<meta name="color-scheme" content="light dark">
+<title>Bus Stop Glance</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css"
+  integrity="sha512-h9FcoyWjHcOcmEVkxOfTLnmZFWIH0iZhZT1H2TbOq55xssQGEJHEaIm+PgoUaZbRvQTNTluNOEfb1ZRy6D3BOw==" crossorigin="anonymous">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header>
+  <div class="top">
+    <h1>Bus Stop Glance</h1>
+    <button id="refresh" aria-label="Refresh">↻</button>
+  </div>
+  <div id="weather" class="weather" aria-live="polite">Weather…</div>
+  <nav role="tablist">
+    <button role="tab" id="t-stops" aria-controls="tab-stops" data-tab="stops" aria-selected="true">My stops</button>
+    <button role="tab" id="t-nearby" aria-controls="tab-nearby" data-tab="nearby" aria-selected="false" tabindex="-1">Nearby</button>
+    <button role="tab" id="t-add" aria-controls="tab-add" data-tab="add" aria-selected="false" tabindex="-1">Add stop</button>
+  </nav>
+</header>
+
+<main>
+  <section id="tab-stops" role="tabpanel" aria-labelledby="t-stops"></section>
+  <section id="tab-nearby" role="tabpanel" aria-labelledby="t-nearby" hidden></section>
+  <section id="tab-add" role="tabpanel" aria-labelledby="t-add" hidden>
+    <div id="add-status"></div>
+    <p class="hint">Zoom in and tap a stop to save it.</p>
+    <div id="map"></div>
+  </section>
+</main>
+
+<footer>
+  Arrivals via <a href="https://github.com/cheeaun/arrivelah">arrivelah</a> (unofficial proxy of LTA DataMall). Data © LTA. Weather: NEA via data.gov.sg. Stops: busrouter.sg.
+</footer>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"
+  integrity="sha512-puJW3E/qXDqYp9IfhAI54BJEaWIfloJ7JWs7OeD5i6ruC9JZL1gERT1wjtwXFlh7CjE7ZJ+/vcRZRkIYIb6p4g==" crossorigin="anonymous"></script>
+<script src="app.js"></script>
+</body>
+</html>
