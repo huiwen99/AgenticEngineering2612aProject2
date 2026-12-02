@@ -30,7 +30,14 @@
   <section id="tab-nearby" role="tabpanel" aria-labelledby="t-nearby" hidden></section>
   <section id="tab-add" role="tabpanel" aria-labelledby="t-add" hidden>
     <div id="add-status"></div>
-    <p class="hint">Zoom in and tap a stop to save it.</p>
+    <div class="searchbar">
+      <input id="search" type="search" placeholder="Search stop name, road or code"
+             aria-label="Search bus stops by name, road or code" aria-controls="search-results"
+             autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="search">
+      <button id="locate" class="icon-btn" aria-label="Centre map on my location" title="My location" hidden>◎</button>
+    </div>
+    <ul id="search-results" class="results" hidden></ul>
+    <p class="hint">Search above, or zoom in and tap a stop. The orange dot is you.</p>
     <div id="map"></div>
   </section>
 </main>

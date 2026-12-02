@@ -21,7 +21,9 @@ let hereAcc = null;    // accuracy radius in metres, if the device reported one
 let mapCentered = false; // map has been centred on the user's position
 let geoState = 'pending'; // pending | ok | denied | unavailable
 let tab = 'stops';
-let map = null, markerLayer = null, popupOpen = false;
+let map = null, markerLayer = null, youLayer = null, popupOpen = false;
+let pendingOpen = null;            // stop code whose popup should open once its marker is drawn
+const markersByCode = new Map();   // code -> circleMarker currently on the map
 let stopsError = null; // message if the stop list failed to load
 
 /* ---------- helpers ---------- */
@@ -224,6 +226,7 @@ function renderAdd() {
       attribution: '© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
     }).addTo(map);
     markerLayer = L.layerGroup().addTo(map);
+    youLayer = L.layerGroup().addTo(map);
     map.on('moveend', drawMarkers);
     // Redrawing removes markers, which would close a popup that auto-pan just opened.
     map.on('popupopen', () => { popupOpen = true; });
@@ -232,11 +235,26 @@ function renderAdd() {
     map.setView(here, 17);
     mapCentered = true;
   }
+  drawYou();
   setTimeout(() => { map.invalidateSize(); drawMarkers(); }, 0);
+}
+// "You are here": an orange dot plus an accuracy circle. Not interactive, so taps reach the stop markers below.
+function drawYou() {
+  document.getElementById('locate').hidden = !here;
+  if (!map) return;
+  youLayer.clearLayers();
+  if (!here) return;
+  if (hereAcc > 0) {
+    L.circle(here, { radius: Math.min(hereAcc, 3000), interactive: false, weight: 1,
+      color: '#f26b00', fillColor: '#f26b00', fillOpacity: .12 }).addTo(youLayer);
+  }
+  L.marker(here, { interactive: false, keyboard: false, zIndexOffset: -1000,
+    icon: L.divIcon({ className: 'you-dot', html: '<span></span>', iconSize: [22, 22] }) }).addTo(youLayer);
 }
 function drawMarkers() {
   if (!map || !stops || popupOpen) return;
   markerLayer.clearLayers();
+  markersByCode.clear();
   if (map.getZoom() < 16) return;
   const b = map.getBounds();
   let n = 0;
@@ -257,7 +275,68 @@ function drawMarkers() {
       m.bindPopup(pop).openPopup();
     });
     m.addTo(markerLayer);
+    markersByCode.set(code, m);
   }
+  if (pendingOpen) {
+    const m = markersByCode.get(pendingOpen);
+    pendingOpen = null;
+    if (m) m.fire('click'); // opens the same Save/Remove popup as tapping the marker
+  }
+}
+
+/* ---------- stop search ---------- */
+const SEARCH_MAX = 8;
+function searchStops(raw) {
+  const q = raw.trim().toLowerCase();
+  const digits = /^\d+$/.test(q);
+  if (!stops || !q || (!digits && q.length < 2)) return { hits: [], total: 0 };
+  const tokens = q.split(/\s+/);
+  const hits = [];
+  for (const code in stops) {
+    const name = stops[code][2].toLowerCase();
+    const hay = name + ' ' + (stops[code][3] || '').toLowerCase();
+    let score;
+    if (code === q) score = 0;
+    else if (code.startsWith(q)) score = 1;
+    else if (digits && code.includes(q)) score = 2;
+    else if (tokens.every(t => hay.includes(t))) score = name.startsWith(q) ? 2.5 : 3;
+    else continue;
+    hits.push({ code, score, d: here ? distM(here, stopLL(code)) : 0 });
+  }
+  // best match first; among equals, nearest to you (or by name when location is unknown)
+  hits.sort((a, b) => a.score - b.score || (here ? a.d - b.d : stops[a.code][2].localeCompare(stops[b.code][2])));
+  return { hits: hits.slice(0, SEARCH_MAX), total: hits.length };
+}
+function renderSearch() {
+  const box = document.getElementById('search-results');
+  const q = document.getElementById('search').value;
+  if (!q.trim()) { box.hidden = true; box.replaceChildren(); return; }
+  box.hidden = false;
+  if (!stops) return box.replaceChildren(h('li', { class: 'note' }, 'Stop list still loading…'));
+  const { hits, total } = searchStops(q);
+  if (!hits.length) {
+    const short = q.trim().length < 2 && !/^\d+$/.test(q.trim());
+    return box.replaceChildren(h('li', { class: 'note' }, short ? 'Keep typing…' : 'No stops match.'));
+  }
+  const items = hits.map(({ code }) => {
+    const [, , name, road] = stops[code];
+    return h('li', {}, h('button', { type: 'button', onclick: () => pickSearchResult(code) },
+      (saved.includes(code) ? '★ ' : '') + name,
+      h('span', { class: 'r-sub' }, [code, road].filter(Boolean).join(' · '))));
+  });
+  if (total > hits.length) items.push(h('li', { class: 'note' }, `Showing ${hits.length} of ${total}. Keep typing to narrow it down.`));
+  box.replaceChildren(...items);
+}
+function pickSearchResult(code) {
+  if (!map || !stops || !stops[code]) return;
+  const input = document.getElementById('search');
+  input.value = '';
+  input.blur(); // dismiss the phone keyboard so the map is visible
+  renderSearch();
+  map.closePopup();
+  pendingOpen = code;
+  map.setView(stopLL(code), 18, { animate: false });
+  drawMarkers(); // no-op if the move already redrew (popup open) — needed when the view didn't change
 }
 
 /* ---------- state changes ---------- */
@@ -410,6 +489,19 @@ async function boot() {
     e.preventDefault();
     tabs[next].focus();
     setTab(tabs[next].dataset.tab);
+  });
+  const search = document.getElementById('search');
+  search.addEventListener('input', renderSearch);
+  search.addEventListener('keydown', e => {
+    if (e.key === 'Enter') {
+      const first = searchStops(search.value).hits[0];
+      if (first) { e.preventDefault(); pickSearchResult(first.code); }
+    } else if (e.key === 'Escape') { search.value = ''; renderSearch(); }
+  });
+  document.getElementById('locate').addEventListener('click', () => {
+    if (!map || !here) return;
+    map.setView(here, Math.max(map.getZoom(), 17));
+    mapCentered = true;
   });
   document.getElementById('refresh').addEventListener('click', refreshAll);
   document.addEventListener('visibilitychange', () => {
