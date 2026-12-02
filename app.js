@@ -199,7 +199,7 @@ function renderNearby() {
       : geoState === 'denied' ? 'Location permission was denied.' : 'Location is unavailable.';
     return root.replaceChildren(h('div', { class: 'card' },
       h('p', {}, why + ' Nearby stops need your location; your saved stops still work.'),
-      h('button', { class: 'primary', onclick: requestLocation }, 'Try again')));
+      h('button', { class: 'primary', onclick: retryLocation }, 'Try again')));
   }
   const near = Object.keys(stops)
     .map(code => ({ code, d: distM(here, stopLL(code)) }))
@@ -236,6 +236,7 @@ function renderAdd() {
     mapCentered = true;
   }
   drawYou();
+  updateLocStatus();
   setTimeout(() => { map.invalidateSize(); drawMarkers(); }, 0);
 }
 // "You are here": an orange dot plus an accuracy circle. Not interactive, so taps reach the stop markers below.
@@ -374,31 +375,79 @@ function refreshAll() {
 }
 
 /* ---------- location ---------- */
-function requestLocation() {
-  if (!navigator.geolocation) { geoState = 'unavailable'; return onLocation(); }
-  const silent = geoState === 'ok'; // refreshing a known position: keep showing it meanwhile
-  if (!silent) {
+// Tracks the position with GPS-grade accuracy while the page is visible. A one-shot, low-accuracy fix
+// (Wi-Fi / cell / IP) is often hundreds of metres off and never improves; watching lets it sharpen
+// as GPS locks on and follow you as you walk. maximumAge 0 = never reuse an old position.
+const GEO_OPTIONS = { enableHighAccuracy: true, maximumAge: 0, timeout: 20000 };
+const MOVED_M = 30; // re-render Nearby / distances / weather only after moving this far
+let watchId = null, pendingTimer = null;
+let lastUsed = null; // position the views were last rendered for
+
+function startLocation() {
+  if (watchId !== null) return;
+  if (!navigator.geolocation) { geoState = 'unavailable'; updateLocStatus(); return onLocation(); }
+  if (geoState !== 'ok') { // no fix yet
     geoState = 'pending';
     if (tab === 'nearby') renderNearby();
-    // The API's own timeout only starts once permission is granted, so an ignored prompt never calls back.
-    setTimeout(() => {
+    updateLocStatus();
+    clearTimeout(pendingTimer);
+    // The API's own timeout only starts once permission is granted, so an ignored prompt never reports back.
+    pendingTimer = setTimeout(() => {
       if (geoState !== 'pending') return;
-      geoState = 'unavailable'; // a late grant still wins: the success callback sets state and `here`
+      geoState = 'unavailable'; // a late fix still wins: onFix sets state and `here`
+      updateLocStatus();
       onLocation();
     }, 15000);
   }
-  navigator.geolocation.getCurrentPosition(
-    p => {
-      const next = [p.coords.latitude, p.coords.longitude];
-      const moved = !here || distM(here, next) > 30;
-      here = next; hereAcc = p.coords.accuracy; geoState = 'ok';
-      if (!silent || moved) onLocation();
-    },
-    err => {
-      if (silent) return; // keep the last known position
-      here = null; geoState = err.code === 1 ? 'denied' : 'unavailable'; onLocation();
-    },
-    { enableHighAccuracy: false, timeout: 10000, maximumAge: 60000 });
+  watchId = navigator.geolocation.watchPosition(onFix, onGeoError, GEO_OPTIONS);
+}
+function stopLocation() { // GPS drains the battery, so only watch while the page is visible
+  if (watchId !== null) navigator.geolocation.clearWatch(watchId);
+  watchId = null;
+}
+function retryLocation() {
+  stopLocation();
+  if (geoState !== 'ok') geoState = 'unavailable'; // startLocation turns this into 'pending'
+  startLocation();
+}
+function onFix(p) {
+  const next = [p.coords.latitude, p.coords.longitude];
+  const first = geoState !== 'ok' || !here;
+  const wasCoarse = hereAcc > COARSE_LOCATION_M;
+  here = next; hereAcc = p.coords.accuracy; geoState = 'ok';
+  // A coarse first fix may have centred the map in the wrong place; once GPS corrects it, bring the dot back into view.
+  if (map && wasCoarse && inSingapore(next) && !map.getBounds().contains(next)) {
+    map.setView(next, Math.max(map.getZoom(), 17));
+    mapCentered = true;
+  }
+  drawYou();
+  updateLocStatus();
+  const moved = !lastUsed || distM(lastUsed, next) > MOVED_M;
+  if (first || moved || wasCoarse !== (hereAcc > COARSE_LOCATION_M)) { lastUsed = next; onLocation(); }
+}
+function onGeoError(err) {
+  if (err.code === 1) { // permission denied: stop asking
+    stopLocation();
+    here = null; hereAcc = null; lastUsed = null; geoState = 'denied';
+  } else if (!here) {
+    geoState = 'unavailable'; // timeout / no signal before any fix; the watch keeps trying
+  } else {
+    return; // keep showing the last known position
+  }
+  drawYou();
+  updateLocStatus();
+  onLocation();
+}
+function updateLocStatus() {
+  const el = document.getElementById('loc-status');
+  let text;
+  if (geoState === 'ok' && here) {
+    text = `Location accurate to about ${Math.round(hereAcc)} m` +
+      (hereAcc > COARSE_LOCATION_M ? ' — still locking on, or precise location is off for this site.' : '.');
+  } else if (geoState === 'pending') text = 'Finding your location…';
+  else if (geoState === 'denied') text = window.isSecureContext ? 'Location permission denied, so your position isn\'t shown.' : 'Location only works on a secure (https) page.';
+  else text = 'Location unavailable.';
+  if (el.textContent !== text) el.textContent = text;
 }
 function onLocation() {
   loadWeather();
@@ -505,15 +554,14 @@ async function boot() {
   });
   document.getElementById('refresh').addEventListener('click', refreshAll);
   document.addEventListener('visibilitychange', () => {
-    if (document.hidden) return;
+    if (document.hidden) return stopLocation(); // no GPS drain in the background
     refreshAll();
-    // re-reads position; re-renders only if it moved. A denied permission isn't re-asked on every tab return.
-    if (geoState !== 'denied') requestLocation();
+    if (geoState !== 'denied') startLocation(); // a denied permission isn't re-asked on every tab return
   });
   setInterval(() => { if (!document.hidden && tab !== 'add') refreshAll(); }, REFRESH_MS);
 
   renderStops();
-  requestLocation();
+  startLocation();
   loadWeather();
   try {
     stops = await getJSON(STOPS_URL);
